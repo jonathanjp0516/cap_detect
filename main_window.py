@@ -5,6 +5,7 @@ from PyQt5.QtWidgets import *
 from PyQt5.QtCore import *
 from PyQt5.QtGui import *
 from worker_threads import YoloWorker
+from camera_window import CameraWindow
 
 class MainWindow(QMainWindow):
     def __init__(self):
@@ -21,17 +22,20 @@ class MainWindow(QMainWindow):
         main_widget = QWidget()
         layout = QHBoxLayout()
 
-        # 左邊：顯示圖片
+        # L
         self.image_label = QLabel("請選擇圖片")
         self.image_label.setAlignment(Qt.AlignCenter)
         self.image_label.setMinimumSize(640, 480)
         self.image_label.setStyleSheet("border: 2px dashed gray;")
 
-        # 右邊：控制面板
+        # R
         btn_layout = QVBoxLayout()
 
         self.btn_open = QPushButton("開啟圖片")
         self.btn_open.clicked.connect(self.open_image)
+
+        self.btn_camera = QPushButton("開啟相機")
+        self.btn_camera.clicked.connect(self.open_camera)
 
         self.btn_detect = QPushButton("開始偵測")
         self.btn_detect.clicked.connect(self.trigger_detect)
@@ -41,6 +45,7 @@ class MainWindow(QMainWindow):
         self.status_text.setReadOnly(True)
 
         btn_layout.addWidget(self.btn_open)
+        btn_layout.addWidget(self.btn_camera)
         btn_layout.addWidget(self.btn_detect)
         btn_layout.addWidget(self.status_text)
         btn_layout.addStretch()
@@ -61,11 +66,32 @@ class MainWindow(QMainWindow):
             self.btn_detect.setEnabled(True)
             self.status_text.append(f"已載入: {path}")
 
+    def open_camera(self):
+        """ 開啟相機視窗 """
+        self.cam_win = CameraWindow(self)
+        # 接線：當收到 'image_captured' 訊號時，執行 self.process_captured_image
+        self.cam_win.image_captured.connect(self.process_captured_image)
+        self.cam_win.exec_()  # 顯示對話框 (Modal 模式)
+
     def trigger_detect(self):
         if self.current_image is not None:
             self.status_text.append("偵測中...")
             # 把圖片丟給後台，介面不會卡住
             self.ai_worker.detect(self.current_image)
+
+    def process_captured_image(self, cv_img):
+        """ 接收照片 -> 顯示 -> 自動辨識 """
+        print("收到照片，開始自動流程...")
+
+        # 1. 存入暫存變數
+        self.current_image = cv_img
+
+        # 2. 顯示在主畫面上
+        self.show_image(self.current_image)
+        self.status_text.append("✅ 已拍攝照片")
+        self.btn_detect.setEnabled(True)
+
+        self.trigger_detect()
 
     def update_result(self, result_img, boxes):
         """
