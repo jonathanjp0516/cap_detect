@@ -1,0 +1,13 @@
+train: ../train/images
+val: ../valid/images
+test: ../test/images
+
+nc: 1
+names: ['socket']
+
+roboflow:
+  workspace: ship-eahac
+  project: cpu_socket_crop
+  version: 1
+  license: CC BY 4.0
+  url: https://universe.roboflow.com/ship-eahac/cpu_socket_crop/dataset/1
