@@ -12,7 +12,7 @@ class YoloWorker(QThread):
     # 定義訊號：偵測做完後，會發送 (結果圖, 偵測數據) 給 GUI
     result_ready = pyqtSignal(np.ndarray, list)
 
-    def __init__(self, model_path='yolo11n.pt'):
+    def __init__(self, model_path):
         super().__init__()
         self.model_path = model_path
         self.image_to_process = None

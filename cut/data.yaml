@@ -8,6 +8,6 @@ names: ['socket']
 roboflow:
   workspace: ship-eahac
   project: cpu_socket_crop
-  version: 1
+  version: 3
   license: CC BY 4.0
-  url: https://universe.roboflow.com/ship-eahac/cpu_socket_crop/dataset/1
+  url: https://universe.roboflow.com/ship-eahac/cpu_socket_crop/dataset/3

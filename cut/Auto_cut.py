@@ -1,130 +1,76 @@
 import cv2
-import numpy as np
 import os
 import glob
+from ultralytics import YOLO
+import numpy as np
 
-# 1. 資料夾設定
-INPUT_FOLDER = 'images_raw'       # 原始圖片資料夾名稱
-OUTPUT_FOLDER = 'images_cropped'  # 輸出圖片資料夾名稱
-EXTENSIONS = ['*.jpg', '*.jpeg', '*.png', '*.bmp'] # 支援的副檔名
+# --- 設定 ---
+# 1. 剛訓練好的模型路徑
+model_path = 'socket_cropper/run133/weights/best.pt'
+# 2. 原始大圖資料夾
+source_folder = './images_raw'
+# 3. 切好後要存哪裡
+output_folder = './images_cropped'
+# 4. 信心度門檻 (因為任務簡單，通常可以設高一點，例如 0.5 或 0.6)
+conf_threshold = 0.5
 
+# --- 主程式 ---
+# 載入模型
+print(f"正在載入模型: {model_path}...")
+model = YOLO(model_path)
 
+# 建立輸出資料夾
+if not os.path.exists(output_folder):
+    os.makedirs(output_folder)
 
-def order_points(pts):
-    rect = np.zeros((4, 2), dtype="float32")
+# 抓取所有圖片
+image_paths = glob.glob(os.path.join(source_folder, "*.jpg"))  # 依實際副檔名修改
+print(f"找到 {len(image_paths)} 張圖片，開始 AI 批次裁切...")
 
-    s = pts.sum(axis=1)
-    rect[0] = pts[np.argmin(s)]  # 左上
-    rect[2] = pts[np.argmax(s)]  # 右下
+count = 0
+for img_path in image_paths:
+    filename = os.path.basename(img_path)
 
-    diff = np.diff(pts, axis=1)
-    rect[1] = pts[np.argmin(diff)]  # 右上
-    rect[3] = pts[np.argmax(diff)]  # 左下
+    # 讀取原圖 (為了之後裁切用)
+    original_img = cv2.imread(img_path)
+    if original_img is None: continue
+    h_img, w_img, _ = original_img.shape
 
-    return rect
+    # 進行預測 (Inference)
+    # verbose=False 關閉大量終端機輸出
+    results = model(img_path, conf=conf_threshold, verbose=False)
 
-def process_batch():
-    # 建立輸出資料夾
-    if not os.path.exists(OUTPUT_FOLDER):
-        os.makedirs(OUTPUT_FOLDER)
-        print(f"已建立輸出資料夾: {OUTPUT_FOLDER}")
+    # 檢查是否有偵測到物件
+    if len(results[0].boxes) > 0:
+        # 找出信心度最高的那個框 (假設一張圖只有一個 socket)
+        best_box = results[0].boxes[0]
 
-    # 搜尋所有圖片
-    image_files = []
-    for ext in EXTENSIONS:
-        image_files.extend(glob.glob(os.path.join(INPUT_FOLDER, ext)))
+        # 取得座標 (x1, y1, x2, y2) 並轉成整數
+        # .cpu().numpy() 是為了確保 tensor 轉回 numpy 陣列
+        x1, y1, x2, y2 = best_box.xyxy[0].cpu().numpy().astype(int)
 
-    if not image_files:
-        print(f"在 '{INPUT_FOLDER}' 找不到任何圖片！")
-        return
+        # --- 安全邊界檢查 (重要!) ---
+        # 確保座標不會超出圖片範圍，不然程式會崩潰
+        x1 = max(0, x1)
+        y1 = max(0, y1)
+        x2 = min(w_img, x2)
+        y2 = min(h_img, y2)
 
-    print(f"開始處理 {len(image_files)} 張圖片...\n")
+        # 進行裁切 (利用 NumPy Slicing)
+        # 注意 opencv 是 [y:y+h, x:x+w] 也就是 [y1:y2, x1:x2]
+        crop_img = original_img[y1:y2, x1:x2]
 
-    success_count = 0
-    fail_count = 0
-
-    for file_path in image_files:
-        filename = os.path.basename(file_path)
-        img = cv2.imread(file_path)
-
-        if img is None:
-            print(f"無法讀取: {filename}")
-            continue
-
-        align_pcb(file_path)
-
-def align_pcb(image_path):
-    img = cv2.imread(image_path)
-    if img is None:
-        print("找不到圖片")
-        return
-
-    output = img.copy()
-    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-
-    # Median Blur
-    gray = cv2.medianBlur(gray, 5)
-
-    #HCT
-    circles = cv2.HoughCircles(
-        gray,
-        cv2.HOUGH_GRADIENT,
-        dp=1.2,  # 解析度倒數，1 代表與原圖一樣，數值越大偵測越粗略
-        minDist=100,  # 圓心之間的最小距離 (避免同一個洞被重複偵測)
-        param1=50,  # Canny 邊緣檢測的高閾值
-        param2=40,  # 圓心檢測閾值 (越小越敏感，但也容易誤判)
-        minRadius=45,  # 最小半徑 (根據你的圖片像素調整)
-        maxRadius=60  # 最大半徑 (散熱孔通常很大)
-    )
-
-    if circles is not None:
-        circles = np.round(circles[0, :]).astype("int")
-
-        for (x, y, r) in circles:
-            cv2.circle(output, (x, y), r, (0, 255, 255), 2)
-
-        circles = sorted(circles, key=lambda x: x[2], reverse=True)[:4]
-
-        if len(circles) == 4:
-            print(f"成功找到散熱孔")
-
-            # 取出圓心座標
-            pts = np.array([[x, y] for (x, y, r) in circles], dtype="float32")
-
-            # 排序座標 (左上, 右上, 右下, 左下)
-            rect = order_points(pts)
-
-            dst_size = 600
-            dst_pts = np.array([
-                [0, 0],
-                [dst_size - 1, 0],
-                [dst_size - 1, dst_size - 1],
-                [0, dst_size - 1]], dtype="float32")
-
-            M = cv2.getPerspectiveTransform(rect, dst_pts)
-            warped = cv2.warpPerspective(img, M, (dst_size, dst_size))
-
-            for (x, y) in rect:
-                cv2.circle(output, (int(x), int(y)), 10, (0, 0, 255), -1)
-
-            cv2.imshow("Detected Holes", output)
-            cv2.imshow("Warped & Cropped Result", warped)
-
-            # 儲存結果
-            # cv2.imwrite("warped_result.jpg", warped)
-
+        # 檢查裁切出來的圖片是否有效 (長寬大於0)
+        if crop_img.size > 0:
+            save_path = os.path.join(output_folder, f"crop_{filename}")
+            cv2.imwrite(save_path, crop_img)
+            conf = best_box.conf[0].item()
+            print(f"成功裁切: {filename} (信心度: {conf:.2f})")
+            count += 1
         else:
-            print(f"偵測到 {len(circles)} 個圓，無法構成四邊形。請調整參數。")
-            cv2.imshow("Detected Holes", output)
-
+            print(f"裁切失敗 (區域無效): {filename}")
     else:
-        print("未偵測到任何圓形")
-        cv2.imshow("Original", img)
+        print(f"未偵測到 Socket: {filename}")
 
-    cv2.waitKey(0)
-    cv2.destroyAllWindows()
-
-
-# 執行
-if __name__ == "__main__": # 請換成你的圖片路徑
-    process_batch()
+print(f"全部完成！共成功處理 {count} / {len(image_paths)} 張圖片。")
+print(f"結果存於: {output_folder}")

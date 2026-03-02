@@ -13,9 +13,13 @@ class MainWindow(QMainWindow):
         self.setGeometry(100, 100, 1200, 700)
 
         # --- 初始化 AI Worker ---
-        self.ai_worker = YoloWorker('yolo11n.pt')
-        self.ai_worker.result_ready.connect(self.update_result)
-        self.ai_worker.start()
+        self.ai_worker_obj = YoloWorker('module/runs/detect/runs/train/DSP_Cap4/weights/best.pt')
+        self.ai_worker_obj.result_ready.connect(self.update_result)
+        self.ai_worker_obj.start()
+
+        self.ai_worker_crop = YoloWorker('cut/socket_cropper/run133/weights/best.pt')
+        self.ai_worker_crop.result_ready.connect(self.update_result)
+        self.ai_worker_crop.start()
 
         # 暫存變數 (給手動開啟圖片用)
         self.loaded_image = None
@@ -66,10 +70,10 @@ class MainWindow(QMainWindow):
 
             self.loaded_image = cv2.imread(path)
             self.camera_widget.display_image(self.loaded_image)  # 借用相機模組的螢幕來顯示
-            self.status_text.append(f"📁 已載入圖片: {path}")
+            self.status_text.append(f"已載入圖片: {path}")
 
     def trigger_detect(self):
-        self.status_text.append("🔍 偵測中...")
+        self.status_text.append("偵測中...")
         self.btn_detect.setEnabled(False)
 
         # 判斷要推論的圖片來源
@@ -78,22 +82,23 @@ class MainWindow(QMainWindow):
             self.camera_widget.pause()
             self.btn_resume.setEnabled(True)
             img_to_detect = self.camera_widget.get_current_frame()
-            self.status_text.append("📸 已鎖定相機畫面")
+            self.status_text.append("已鎖定相機畫面")
         else:
             # 情境 B: 相機已暫停 (可能是看著之前的結果，或是開了圖檔)
             img_to_detect = self.loaded_image if self.loaded_image is not None else self.camera_widget.get_current_frame()
 
         if img_to_detect is not None:
-            self.ai_worker.detect(img_to_detect)
+
+            self.ai_worker_obj.detect(img_to_detect)
         else:
-            self.status_text.append("❌ 錯誤：沒有影像可以偵測")
+            self.status_text.append("錯誤：沒有影像可以偵測")
             self.btn_detect.setEnabled(True)
 
     def update_result(self, result_img, boxes):
         """ AI 跑完後自動呼叫 """
         # 直接把結果圖推給 camera_widget 顯示
         self.camera_widget.display_image(result_img)
-        self.status_text.append(f"✅ 偵測完成，找到 {len(boxes)} 個物件")
+        self.status_text.append(f"偵測完成，找到 {len(boxes)} 個物件")
         self.btn_detect.setEnabled(True)
 
     def resume_camera(self):
@@ -105,7 +110,7 @@ class MainWindow(QMainWindow):
     # ================= 視窗關閉處理 =================
     def closeEvent(self, event):
         self.camera_widget.stop()  # 確保相機資源釋放
-        self.ai_worker.stop()
+        self.ai_worker_obj.stop()
         super().closeEvent(event)
 
 
