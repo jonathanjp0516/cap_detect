@@ -84,23 +84,19 @@ class CameraWidget(QWidget):
 
     # --- 狀態控制 API ---
     def pause(self):
-        """暫停相機預覽 (鎖定畫面)"""
         if self.timer.isActive():
             self.timer.stop()
 
     def resume(self):
-        """恢復相機預覽"""
         if self.cap is not None and self.cap.isOpened():
             self.timer.start(30)
 
     def stop(self):
-        """完全停止相機並釋放資源"""
         self.pause()
         if self.cap is not None and self.cap.isOpened():
             self.cap.release()
 
     def get_current_frame(self):
-        """取得當前乾淨的相機畫面供 AI 使用"""
         return self.current_frame
 
     # --- 影像繪製邏輯 ---
@@ -126,7 +122,6 @@ class CameraWidget(QWidget):
         cv2.line(img, (0, step_y * 2), (w, step_y * 2), (200, 200, 200), 1)
 
     def display_image(self, cv_img):
-        """提供給外部呼叫，強制顯示某張圖片 (例如 AI 結果圖或開啟的檔案)"""
         rgb_img = cv2.cvtColor(cv_img, cv2.COLOR_BGR2RGB)
         h, w, ch = rgb_img.shape
         qt_img = QImage(rgb_img.data, w, h, ch * w, QImage.Format_RGB888)

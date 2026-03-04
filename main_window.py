@@ -47,7 +47,8 @@ class MainWindow(QMainWindow):
         # ---------------- 右側：操作按鈕 ----------------
         btn_layout = QVBoxLayout()
 
-        self.chk_golden = QCheckBox()
+        self.chk_golden = QCheckBox("use golden sample")
+        self.chk_golden.setEnabled(False)
 
         self.btn_open = QPushButton("開啟圖片")
         self.btn_open.clicked.connect(self.open_image)
@@ -68,6 +69,7 @@ class MainWindow(QMainWindow):
         self.status_text = QTextEdit()
         self.status_text.setReadOnly(True)
 
+        btn_layout.addWidget(self.chk_golden)
         btn_layout.addWidget(self.btn_open)
         btn_layout.addWidget(self.btn_resume)
         btn_layout.addWidget(self.btn_set_golden)
@@ -122,7 +124,6 @@ class MainWindow(QMainWindow):
             self.btn_detect.setEnabled(True)
 
     def handle_crop_result(self, cropped_img):
-        """ 第一階段完成：成功裁切後自動呼叫此函式 """
         self.status_text.append(" 裁切完成！\n正在進行瑕疵辨識...")
 
         # 可選：如果你希望在畫面上先看到被裁切出來的圖，可以取消下面這行的註解
@@ -132,12 +133,10 @@ class MainWindow(QMainWindow):
         self.ai_worker_obj.detect(cropped_img)
 
     def handle_crop_error(self, error_msg):
-        """ 第一階段失敗：若找不到 Socket 或裁切出錯時呼叫 """
         self.status_text.append(f"{error_msg}")
         self.btn_detect.setEnabled(True)  # 恢復按鈕，讓使用者可以重試
 
     def update_result(self, result_img, boxes):
-        """ 第二階段完成：AI 跑完瑕疵辨識後自動呼叫 """
         self.camera_widget.display_image(result_img)
         self.btn_detect.setEnabled(True)
 
@@ -160,10 +159,9 @@ class MainWindow(QMainWindow):
         self.status_text.append("已恢復相機預覽")
 
     def set_golden_sample(self):
-        """ 將剛剛辨識出來的 boxes 存為標準樣本 """
         self.golden_boxes = self.latest_boxes
-        self.status_text.append(
-            f"\n已成功設定 Golden Sample！(共記錄 {len(self.golden_boxes)} 個標準特徵)\n接下來的偵測都會以此為基準進行比對。")
+        self.status_text.append(f"\n已成功設定 Golden Sample！(共記錄 {len(self.golden_boxes)} 個標準特徵)\n接下來的偵測都會以此為基準進行比對。")
+        self.chk_golden.setEnabled(True)
 
     def compare_with_golden(self, detected_boxes):
         if not self.golden_boxes:
