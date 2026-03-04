@@ -53,7 +53,7 @@ class MainWindow(QMainWindow):
         self.btn_open = QPushButton("開啟圖片")
         self.btn_open.clicked.connect(self.open_image)
 
-        self.btn_set_golden = QPushButton("將當前結果設為 Golden Sample")
+        self.btn_set_golden = QPushButton("Set Golden Sample")
         self.btn_set_golden.setStyleSheet("background-color: #f0ad4e; color: white;")
         self.btn_set_golden.setEnabled(False)  # 剛開始先鎖定，有辨識結果才能按
         self.btn_set_golden.clicked.connect(self.set_golden_sample)
@@ -145,7 +145,7 @@ class MainWindow(QMainWindow):
         self.latest_boxes = boxes  # 暫存起來，給 btn_set_golden 用
 
         # 如果已經有設定過 Golden Sample，就自動進行比對
-        if len(self.golden_boxes) > 0:
+        if self.chk_golden.isChecked() and len(self.golden_boxes) > 0:
             match_result_text = self.compare_with_golden(boxes)
             self.status_text.append(match_result_text)
         else:
