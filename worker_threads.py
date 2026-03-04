@@ -38,7 +38,7 @@ class YoloWorker(QThread):
                 results = self.model(self.image_to_process, verbose=False)[0]
 
                 # 2. 畫圖 (YOLOv11 內建畫圖，超穩，不會亂跳)
-                annotated_frame = results.plot()
+                annotated_frame = results.plot(labels=False)
 
                 # 3. 取得數據 (給 Golden Sample 比對用)
                 # 格式: [x1, y1, x2, y2, conf, cls]

@@ -69,7 +69,6 @@ class SingleCutWorker(QThread):
             self.msleep(10)
 
     def process_image(self, image):
-        """讓外部呼叫，把要裁切的圖片塞進來"""
         self.image_to_process = image
 
     def stop(self):
