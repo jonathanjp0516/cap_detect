@@ -76,8 +76,8 @@ class CameraWidget(QWidget):
             self.cap = cv2.VideoCapture(cam_id)
 
         if self.cap.isOpened():
-            self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
-            self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
+            self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, 2048)
+            self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 1536)
             self.resume()
         else:
             self.image_label.setText(f"無法開啟相機 {cam_id}")

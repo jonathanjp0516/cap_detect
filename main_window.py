@@ -1,10 +1,13 @@
 import cv2
 import sys
+
+from PyQt5.QtGui import QFont
 from PyQt5.QtWidgets import *
 from PyQt5.QtCore import *
 from worker_threads import YoloWorker
 from camera_widget import CameraWidget  # 引入我們封裝好的組件
 from worker_threads import SingleCutWorker
+from belt_thread import Belt_Serial
 
 
 class MainWindow(QMainWindow):
@@ -16,7 +19,8 @@ class MainWindow(QMainWindow):
         self.modules_loaded_count = 0
         # --- Golden Sample 變數 ---
         self.golden_boxes = []  # 用來儲存標準樣本的特徵資料
-        self.tolerance = 100  # 容許像素誤差
+        self.tolerance = 0.3  # 容許像素誤差
+        self.recon_state = False
 
         # --- 初始化 AI Worker ---
         # 1. 瑕疵辨識 Worker (第二階段)
@@ -33,6 +37,13 @@ class MainWindow(QMainWindow):
         self.ai_worker_crop.error_occurred.connect(self.handle_crop_error)
         self.ai_worker_crop.module_ready.connect(self.on_module_ready)
         self.ai_worker_crop.start()
+
+        belt_com_port = 'COM6'
+        belt_baudrate = 9600
+        self.belt_serial = Belt_Serial(belt_com_port,belt_baudrate)
+        self.belt_serial.status_signal.connect(self.update_status)
+        self.belt_serial.data_received_signal.connect(self.handle_arduino_event)
+        self.belt_serial.start()
 
         # 暫存變數 (給手動開啟圖片用)
         self.loaded_image = None
@@ -66,15 +77,26 @@ class MainWindow(QMainWindow):
         self.btn_detect.setStyleSheet("font-weight: bold; background-color: #d9534f; color: white;")
         self.btn_detect.clicked.connect(self.trigger_detect)
 
+        self.btn_start_auto = QPushButton("AUTO")
+        self.btn_start_auto.clicked.connect(self.start_auto)
+
         self.status_text = QTextEdit()
         self.status_text.setReadOnly(True)
+
+        self.status_label = QLabel("尚未檢測")
+        self.status_label.setStyleSheet("color: black; font-weight: bold;")
+        status_label_font = QFont()
+        status_label_font.setPointSize(60)  # 設定字體大小為 60pt
+        self.status_label.setFont(status_label_font)
 
         btn_layout.addWidget(self.chk_golden)
         btn_layout.addWidget(self.btn_open)
         btn_layout.addWidget(self.btn_resume)
         btn_layout.addWidget(self.btn_set_golden)
         btn_layout.addWidget(self.btn_detect)
+        btn_layout.addWidget(self.btn_start_auto)
         btn_layout.addWidget(self.status_text)
+        btn_layout.addWidget(self.status_label)
         btn_layout.addStretch()
 
         # 組合左右佈局 (比例 3:1)
@@ -99,6 +121,10 @@ class MainWindow(QMainWindow):
             self.loaded_image = cv2.imread(path)
             self.camera_widget.display_image(self.loaded_image)  # 借用相機模組的螢幕來顯示
             self.status_text.append(f"已載入圖片: {path}")
+
+    def start_auto(self):
+        self.resume_camera()
+        self.belt_on()
 
     def trigger_detect(self):
         self.status_text.append("擷取畫面中...")
@@ -136,9 +162,10 @@ class MainWindow(QMainWindow):
         self.status_text.append(f"{error_msg}")
         self.btn_detect.setEnabled(True)  # 恢復按鈕，讓使用者可以重試
 
-    def update_result(self, result_img, boxes):
-        self.camera_widget.display_image(result_img)
+    def update_result(self, result_img,clean_img, boxes):
         self.btn_detect.setEnabled(True)
+
+        display_img = result_img
 
         # 開放設定 Golden Sample 的按鈕 (因為我們現在有最新的一組 boxes 了)
         self.btn_set_golden.setEnabled(True)
@@ -146,11 +173,12 @@ class MainWindow(QMainWindow):
 
         # 如果已經有設定過 Golden Sample，就自動進行比對
         if self.chk_golden.isChecked() and len(self.golden_boxes) > 0:
-            match_result_text = self.compare_with_golden(boxes)
+            display_img,match_result_text = self.compare_and_draw(clean_img, boxes)
             self.status_text.append(match_result_text)
         else:
             self.status_text.append(
                 f"辨識完成！找到 {len(boxes)} 個物件。\n(提示：尚未設定 Golden Sample，目前僅顯示偵測結果)")
+        self.camera_widget.display_image(display_img)
 
     def resume_camera(self):
         self.camera_widget.resume()
@@ -163,58 +191,144 @@ class MainWindow(QMainWindow):
         self.status_text.append(f"\n已成功設定 Golden Sample！(共記錄 {len(self.golden_boxes)} 個標準特徵)\n接下來的偵測都會以此為基準進行比對。")
         self.chk_golden.setEnabled(True)
 
-    def compare_with_golden(self, detected_boxes):
-        if not self.golden_boxes:
-            return ""
+    def calculate_overlap_metrics(self, boxA, boxB):
+        """計算 Bounding Box 的 IoU 與 IoMin"""
+        ix1 = max(boxA[0], boxB[0])
+        iy1 = max(boxA[1], boxB[1])
+        ix2 = min(boxA[2], boxB[2])
+        iy2 = min(boxA[3], boxB[3])
 
-        # 1. 將當前偵測結果轉換為中心點格式
+        # 計算交集面積
+        inter_area = max(0, ix2 - ix1) * max(0, iy2 - iy1)
+
+        boxA_area = (boxA[2] - boxA[0]) * (boxA[3] - boxA[1])
+        boxB_area = (boxB[2] - boxB[0]) * (boxB[3] - boxB[1])
+
+        union_area = boxA_area + boxB_area - inter_area
+        min_area = min(boxA_area, boxB_area)
+
+        # 標準 IoU
+        iou = inter_area / float(union_area) if union_area > 0 else 0.0
+
+        # IoMin: 交集佔「兩個框中較小者」的比例 (解決遮擋面積縮小的問題)
+        iomin = inter_area / float(min_area) if min_area > 0 else 0.0
+
+        return iou, iomin
+
+    def compare_and_draw(self, clean_img, detected_boxes):
+        if not self.golden_boxes:
+            return clean_img, ""
+
+        # 複製一張乾淨的圖來作畫
+        draw_img = clean_img.copy()
+
+        # 1. 建立 detected_items 列表 (移除原本的 cx, cy，現在只看 box)
         detected_items = []
         for box in detected_boxes:
             x1, y1, x2, y2, conf, cls = box
-            cx, cy = (x1 + x2) / 2, (y1 + y2) / 2
-            detected_items.append({"class_id": int(cls), "cx": cx, "cy": cy, "matched": False})
+            detected_items.append({
+                "box": (int(x1), int(y1), int(x2), int(y2)),
+                "class_id": int(cls),
+                "matched": False
+            })
+
+        # 建立 golden_items 列表
+        golden_items = []
+        for box in self.golden_boxes:
+            gx1, gy1, gx2, gy2, g_conf, g_cls = box
+            golden_items.append({
+                "box": (int(gx1), int(gy1), int(gx2), int(gy2)),
+                "class_id": int(g_cls),
+                "matched": False
+            })
 
         missing_count = 0
+        extra_count = 0
 
-        # 2. 比對邏輯：逐一檢查 Golden Sample 中的每一個零件，是否在容許誤差內有被偵測到
-        for gold_box in self.golden_boxes:
-            gx1, gy1, gx2, gy2, g_conf, g_cls = gold_box
-            gcx, gcy = (gx1 + gx2) / 2, (gy1 + gy2) / 2
+        # 2. 雙向配對邏輯：使用 IoU 尋找最佳配對
+        for g_item in golden_items:
+            best_score = 0.0
+            best_det_idx = -1
 
-            found_match = False
-            for det in detected_items:
-                # 如果類別相同，且還沒被配對過
-                if not det["matched"] and det["class_id"] == int(g_cls):
-                    # 計算歐幾里得距離 (直線距離)
-                    dist = ((gcx - det["cx"]) ** 2 + (gcy - det["cy"]) ** 2) ** 0.5
-                    if dist <= self.tolerance:
-                        det["matched"] = True  # 標記為已配對
-                        found_match = True
-                        break
+            for i, det in enumerate(detected_items):
+                if not det["matched"] and det["class_id"] == g_item["class_id"]:
+                    # 改用新的計算函數
+                    iou, iomin = self.calculate_overlap_metrics(g_item["box"], det["box"])
 
-            # 如果在畫面上找不到對應位置的零件，就是缺件
-            if not found_match:
+                    # 綜合判定分數：如果 IoU 夠高，或者雖然被遮擋但 IoMin 很高，都算是好的匹配
+                    # 你可以依據需求調整權重，這裡取兩者的最大值作為匹配分數
+                    match_score = max(iou, iomin)
+
+                    if match_score > best_score:
+                        best_score = match_score
+                        best_det_idx = i
+
+            # 這裡的 tolerance 可以保持 0.5，但因為加入了 iomin，遮擋的框也能輕鬆過關
+            if best_score >= self.tolerance:
+                detected_items[best_det_idx]["matched"] = True
+                g_item["matched"] = True
+            else:
                 missing_count += 1
+                gx1, gy1, gx2, gy2 = g_item["box"]
+                cv2.rectangle(draw_img, (gx1, gy1), (gx2, gy2), (0, 0, 255), 2)
+                cv2.putText(draw_img, "Missing", (gx1, gy1 - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 0, 255), 1)
 
-        # 3. 檢查是否有「多出來的」零件 (偵測到，但不在 Golden Sample 的預期清單內)
-        extra_count = sum(1 for det in detected_items if not det["matched"])
+            # 3. 檢查是否有「多出來的」零件
+        #for det in detected_items:
+        #    if not det["matched"]:
+        #        extra_count += 1
+        #        dx1, dy1, dx2, dy2 = det["box"]
+        #        # 這裡建議把 Extra 換個顏色 (例如橘色或紫色)，才不會跟 Missing 搞混
+        #        cv2.rectangle(draw_img, (dx1, dy1), (dx2, dy2), (0, 165, 255), 2)
+        #        cv2.putText(draw_img, "Extra", (dx1, dy1 - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 165, 255), 1)
 
         # 4. 產出最終判定報告
         result_msg = "-" * 30 + "\n"
         if missing_count == 0 and extra_count == 0:
-            # 確保使用醒目的顏色標示通過
-            result_msg += "判定結果：PASS完全吻合標準樣本！"
+            result_msg += "判定結果：PASS 完全吻合標準樣本！"
+            status_text = "✅ PASS"
+            status_color = "color: green; font-weight: bold;"
+            self.recon_state = True
+            self.resume_camera()
+            self.belt_on()
         else:
             result_msg += f"判定結果：FAIL\n   • 缺件數量: {missing_count}\n   • 多件/錯位/異常: {extra_count}"
-        result_msg += "\n" + "-" * 30
+            status_text = "❌ NG"
+            status_color = "color: red; font-weight: bold;"
 
-        return result_msg
+        result_msg += "\n" + "-" * 30
+        self.status_label.setText(status_text)
+        self.status_label.setStyleSheet(status_color)
+
+        return draw_img, result_msg
+
+    def belt_on(self):
+        # 呼叫執行緒的方法，把 '1' 丟進佇列
+        self.belt_serial.send_command('1')
+
+    def belt_off(self):
+        # 呼叫執行緒的方法，把 '0' 丟進佇列
+        self.belt_serial.send_command('0')
+
+    def update_status(self, msg):
+        """接收背景訊號並更新畫面"""
+        print(f"狀態: {msg}")
+
+    def handle_arduino_event(self, data):
+        """處理 Arduino 主動送來的狀態改變"""
+        # 這裡可以根據收到的內容做不同的判斷
+        if "STOP" in data:
+            if data == "STOP":
+                self.trigger_detect()
 
     # ================= 視窗關閉處理 =================
     def closeEvent(self, event):
         self.camera_widget.stop()  # 確保相機資源釋放
         self.ai_worker_crop.stop()  # 確保裁切執行緒關閉
         self.ai_worker_obj.stop()
+        self.belt_serial.stop()
+        self.belt_serial.wait()
+        event.accept()
         super().closeEvent(event)
 
 

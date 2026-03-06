@@ -9,7 +9,7 @@ from PyQt5.QtGui import *
 # 這是你的新引擎，專門在背景跑，不會卡住介面
 class YoloWorker(QThread):
     # 定義訊號：偵測做完後，會發送 (結果圖, 偵測數據) 給 GUI
-    result_ready = pyqtSignal(np.ndarray, list)
+    result_ready = pyqtSignal(np.ndarray,np.ndarray, list)
     module_ready = pyqtSignal()
 
     def __init__(self, model_path):
@@ -35,6 +35,8 @@ class YoloWorker(QThread):
             if self.image_to_process is not None:
                 # === 這裡就是原本 detect.py 做的事 ===
                 # 1. 推論
+                clean_frame = self.image_to_process.copy()
+
                 results = self.model(self.image_to_process, verbose=False)[0]
 
                 # 2. 畫圖 (YOLOv11 內建畫圖，超穩，不會亂跳)
@@ -45,7 +47,7 @@ class YoloWorker(QThread):
                 boxes_data = results.boxes.data.cpu().numpy().tolist()
 
                 # 4. 發送結果回 GUI
-                self.result_ready.emit(annotated_frame, boxes_data)
+                self.result_ready.emit(annotated_frame, clean_frame, boxes_data)
 
                 self.image_to_process = None  # 清空，等待下一張
 
