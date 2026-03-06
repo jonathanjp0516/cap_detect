@@ -16,17 +16,17 @@ class MainWindow(QMainWindow):
         self.modules_loaded_count = 0
         # --- Golden Sample 變數 ---
         self.golden_boxes = []  # 用來儲存標準樣本的特徵資料
-        self.tolerance = 30  # 容許像素誤差
+        self.tolerance = 100  # 容許像素誤差
 
         # --- 初始化 AI Worker ---
         # 1. 瑕疵辨識 Worker (第二階段)
-        self.ai_worker_obj = YoloWorker('module/runs/detect/runs/train/DSP_Cap4/weights/best.pt')
+        self.ai_worker_obj = YoloWorker('module/cap_detect_mod.pt')
         self.ai_worker_obj.result_ready.connect(self.update_result)
         self.ai_worker_obj.module_ready.connect(self.on_module_ready)
         self.ai_worker_obj.start()
 
         # 2. 裁切 Worker (第一階段)
-        self.ai_worker_crop = SingleCutWorker('cut/socket_cropper/run133/weights/best.pt')
+        self.ai_worker_crop = SingleCutWorker('module/cap_crop_mod.pt')
         # 修改這裡：將裁切成功的訊號接到專屬的處理函式
         self.ai_worker_crop.crop_ready.connect(self.handle_crop_result)
         # 接收裁切失敗的訊號，避免流程卡死
