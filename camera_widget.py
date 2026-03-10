@@ -71,11 +71,12 @@ class CameraWidget(QWidget):
         if cam_id is None: return
 
         self.stop()
-        self.cap = cv2.VideoCapture(cam_id, cv2.CAP_DSHOW)
+        self.cap = cv2.VideoCapture(cam_id, cv2.CAP_V4L2)
         if not self.cap.isOpened():
             self.cap = cv2.VideoCapture(cam_id)
 
         if self.cap.isOpened():
+            self.cap.set(cv2.CAP_PROP_FOURCC,cv2.VideoWriter_fourcc(*'mjpg'))
             self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, 2048)
             self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 1536)
             self.resume()
